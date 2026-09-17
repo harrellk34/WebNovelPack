@@ -95,6 +95,20 @@
 
                     <Grid ColumnDefinitions="2*,*,*"
                           ColumnSpacing="14">
+                        <Grid.Styles>
+                            <Style Selector="ListBox">
+                                <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+                                <Setter Property="ItemTemplate">
+                                    <DataTemplate>
+                                        <TextBlock Text="{ReflectionBinding}"
+                                                   TextWrapping="Wrap" />
+                                    </DataTemplate>
+                                </Setter>
+                            </Style>
+                            <Style Selector="ListBoxItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            </Style>
+                        </Grid.Styles>
                         <StackPanel Grid.Column="0"
                                     Spacing="6">
                             <TextBlock Text="Chapter preview"
