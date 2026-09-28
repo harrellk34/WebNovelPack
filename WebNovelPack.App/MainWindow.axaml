@@ -147,7 +147,7 @@
                                        FontWeight="SemiBold"
                                        Foreground="#202426" />
                             <TextBlock Name="ChapterEditorEmptyText"
-                                       Text="Select an imported chapter to edit its title and content."
+                                       Text="Select an imported chapter to edit its title and HTML content."
                                        Foreground="#626A70"
                                        TextWrapping="Wrap" />
                         </StackPanel>
@@ -290,13 +290,20 @@
                                  AcceptsReturn="True"
                                  TextWrapping="Wrap" />
 
-                        <TextBlock Name="MetadataStatusText"
-                                   Grid.Row="3"
-                                   Grid.Column="1"
-                                   Grid.ColumnSpan="3"
-                                   VerticalAlignment="Center"
-                                   Foreground="#485158"
-                                   TextWrapping="Wrap" />
+                        <StackPanel Grid.Row="3"
+                                    Grid.Column="1"
+                                    Grid.ColumnSpan="3"
+                                    Spacing="4">
+                            <TextBlock Name="MetadataUnsavedText"
+                                       Text="Unsaved book details. Click Save Metadata to apply changes before exporting."
+                                       IsVisible="False"
+                                       FontWeight="SemiBold"
+                                       Foreground="#485158"
+                                       TextWrapping="Wrap" />
+                            <TextBlock Name="MetadataStatusText"
+                                       Foreground="#485158"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
                     </Grid>
                 </StackPanel>
             </Border>

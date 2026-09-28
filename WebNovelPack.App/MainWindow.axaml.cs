@@ -36,6 +36,11 @@ public partial class MainWindow : Window
         InitializeComponent();
         ResetReviewLists();
         LoadMetadataFields(_currentProject.Metadata);
+        TitleTextBox.TextChanged += MetadataField_TextChanged;
+        AuthorTextBox.TextChanged += MetadataField_TextChanged;
+        LanguageTextBox.TextChanged += MetadataField_TextChanged;
+        DescriptionTextBox.TextChanged += MetadataField_TextChanged;
+        IdentifierTextBox.TextChanged += MetadataField_TextChanged;
         RefreshExportReadiness();
     }
 
@@ -172,7 +177,7 @@ public partial class MainWindow : Window
         ChapterTitleTextBox.Text = chapter.Title;
         ChapterContentTextBox.Text = chapter.HtmlBody;
         ChapterEditorFieldsPanel.IsVisible = true;
-        ChapterEditorEmptyText.Text = "Edit the selected chapter title and export content.";
+        ChapterEditorEmptyText.Text = "Edit the title and HTML content, or replace the content with plain text. Click Save Chapter Changes before selecting another chapter or exporting. Changes apply only to this session; source files are unchanged.";
         SaveChapterChangesButton.IsEnabled = true;
         SetStatus(ChapterEditStatusText, "");
     }
@@ -210,7 +215,31 @@ public partial class MainWindow : Window
         LanguageTextBox.Text = metadata.Language;
         DescriptionTextBox.Text = metadata.Description;
         IdentifierTextBox.Text = metadata.Identifier ?? "";
+        RefreshMetadataUnsavedIndicator();
         SetStatus(MetadataStatusText, "");
+    }
+
+    private void MetadataField_TextChanged(object? sender, TextChangedEventArgs e)
+    {
+        RefreshMetadataUnsavedIndicator();
+    }
+
+    private void RefreshMetadataUnsavedIndicator()
+    {
+        var metadata = _currentProject.Metadata;
+        bool hasUnsavedChanges =
+            (TitleTextBox.Text ?? "") != metadata.Title ||
+            (AuthorTextBox.Text ?? "") != metadata.Author ||
+            (LanguageTextBox.Text ?? "") != metadata.Language ||
+            (DescriptionTextBox.Text ?? "") != metadata.Description ||
+            (IdentifierTextBox.Text ?? "") != (metadata.Identifier ?? "");
+
+        MetadataUnsavedText.IsVisible = hasUnsavedChanges;
+
+        if (hasUnsavedChanges)
+        {
+            SetStatus(MetadataStatusText, "");
+        }
     }
 
     private async Task<string?> PickFolderPathAsync(string title)
@@ -290,7 +319,7 @@ public partial class MainWindow : Window
         ChapterEditorFieldsPanel.IsVisible = false;
         ChapterEditorEmptyText.Text = _currentProject.Chapters.Count == 0
             ? "Import chapters before editing."
-            : "Select an imported chapter to edit its title and content.";
+            : "Select an imported chapter to edit its title and HTML content.";
         SaveChapterChangesButton.IsEnabled = false;
         SetStatus(ChapterEditStatusText, "");
     }
