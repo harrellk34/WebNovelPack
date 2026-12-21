@@ -55,10 +55,10 @@ internal static partial class ChapterTitleDetector
 
     private static string? DetectHtmlTitle(HtmlDocument? sanitizedHtmlDocument)
     {
-        string? heading = sanitizedHtmlDocument?
-            .DocumentNode
-            .SelectSingleNode("//h1 | //h2 | //h3")
-            ?.InnerText;
+        var root = sanitizedHtmlDocument?.DocumentNode;
+        var title = root?.Descendants().FirstOrDefault(n => n.HasClass("chapter-title")
+            || n.HasClass("wi_fic_title") || n.Id == "chapter-title");
+        string? heading = (title ?? root?.SelectSingleNode("//h1 | //h2 | //h3"))?.InnerText;
 
         return string.IsNullOrWhiteSpace(heading)
             ? null

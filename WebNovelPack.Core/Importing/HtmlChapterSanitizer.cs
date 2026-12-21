@@ -14,6 +14,9 @@ internal static class HtmlChapterSanitizer
         "link",
         "meta",
         "form",
+        "svg",
+        "base",
+        "template",
         "input",
         "button"
     };
@@ -21,6 +24,8 @@ internal static class HtmlChapterSanitizer
     private static readonly HashSet<string> RemovedAttributeNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "style",
+        "srcset",
+        "xlink:href",
         "srcdoc"
     };
 
@@ -55,6 +60,16 @@ internal static class HtmlChapterSanitizer
 
         foreach (var node in root.DescendantsAndSelf().Where(node => node.HasAttributes))
         {
+            if (node.Attributes["style"] is { } style)
+            {
+                foreach (var rule in style.Value.Split(';'))
+                {
+                    var pair = rule.Split(':', 2, StringSplitOptions.TrimEntries);
+                    if (pair.Length == 2 && pair[0].Equals("text-align", StringComparison.OrdinalIgnoreCase)
+                        && pair[1].ToLowerInvariant() is "right" or "center")
+                        node.SetAttributeValue("align", pair[1]);
+                }
+            }
             foreach (var attribute in node.Attributes.ToList())
             {
                 if (ShouldRemoveAttribute(attribute))
@@ -80,15 +95,14 @@ internal static class HtmlChapterSanitizer
             return true;
         }
 
-        return attribute.Name.Equals("href", StringComparison.OrdinalIgnoreCase)
-            && IsUnsafeHref(attribute.Value);
+        return attribute.Name is "href" or "src" && IsUnsafeUrl(attribute.Value);
     }
 
-    private static bool IsUnsafeHref(string value)
+    private static bool IsUnsafeUrl(string value)
     {
-        string trimmed = value.Trim();
+        string trimmed = System.Net.WebUtility.HtmlDecode(value).Trim();
 
-        if (trimmed.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
+        if (trimmed.Any(char.IsControl) || trimmed.StartsWith("//") || trimmed.Contains('\\'))
         {
             return true;
         }

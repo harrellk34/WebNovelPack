@@ -7,7 +7,7 @@ public sealed class EpubOutputPathBuilderTests
     [Fact]
     public void Build_WithValidFolderAndTitle_ShouldProduceEpubPath()
     {
-        using var tempFolder = TempFolder.Create();
+        using var tempFolder = new TempFolder();
         var builder = new EpubOutputPathBuilder();
 
         var result = builder.Build(tempFolder.Path, "The First Volume");
@@ -21,7 +21,7 @@ public sealed class EpubOutputPathBuilderTests
     [Fact]
     public void Build_WhenExtensionIsMissing_ShouldAddEpubExtension()
     {
-        using var tempFolder = TempFolder.Create();
+        using var tempFolder = new TempFolder();
         var builder = new EpubOutputPathBuilder();
 
         var result = builder.Build(tempFolder.Path, "Volume One");
@@ -34,7 +34,7 @@ public sealed class EpubOutputPathBuilderTests
     [Fact]
     public void Build_WithInvalidFileNameCharacters_ShouldSanitizeFileName()
     {
-        using var tempFolder = TempFolder.Create();
+        using var tempFolder = new TempFolder();
         var builder = new EpubOutputPathBuilder();
 
         var result = builder.Build(tempFolder.Path, "Volume: One?*");
@@ -50,7 +50,7 @@ public sealed class EpubOutputPathBuilderTests
     [InlineData(@"..\Volume One")]
     public void Build_WithPathTraversalAttempt_ShouldRejectFileName(string titleOrFileName)
     {
-        using var tempFolder = TempFolder.Create();
+        using var tempFolder = new TempFolder();
         var builder = new EpubOutputPathBuilder();
 
         var result = builder.Build(tempFolder.Path, titleOrFileName);
@@ -63,7 +63,7 @@ public sealed class EpubOutputPathBuilderTests
     [Fact]
     public void Build_WithAbsoluteFileName_ShouldRejectFileName()
     {
-        using var tempFolder = TempFolder.Create();
+        using var tempFolder = new TempFolder();
         string absoluteFileName = Path.Combine(tempFolder.Path, "Volume One.epub");
         var builder = new EpubOutputPathBuilder();
 
@@ -91,7 +91,7 @@ public sealed class EpubOutputPathBuilderTests
     [Fact]
     public void Build_WhenOutputFileExistsAndOverwriteIsFalse_ShouldReportExistingFile()
     {
-        using var tempFolder = TempFolder.Create();
+        using var tempFolder = new TempFolder();
         string outputFile = Path.Combine(tempFolder.Path, "Volume One.epub");
         File.WriteAllText(outputFile, "existing output");
         var builder = new EpubOutputPathBuilder();
@@ -103,30 +103,5 @@ public sealed class EpubOutputPathBuilderTests
         Assert.Equal(outputFile, result.OutputPath);
         Assert.Equal("Volume One.epub", result.FileName);
         Assert.Contains("already exists", result.Message);
-    }
-
-    private sealed class TempFolder : IDisposable
-    {
-        private TempFolder(string path)
-        {
-            Path = path;
-        }
-
-        public string Path { get; }
-
-        public static TempFolder Create()
-        {
-            string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"webnovelpack-test-{Guid.NewGuid():N}");
-            Directory.CreateDirectory(path);
-            return new TempFolder(path);
-        }
-
-        public void Dispose()
-        {
-            if (Directory.Exists(Path))
-            {
-                Directory.Delete(Path, recursive: true);
-            }
-        }
     }
 }

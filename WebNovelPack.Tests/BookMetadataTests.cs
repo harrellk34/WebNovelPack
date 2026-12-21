@@ -87,34 +87,26 @@ public sealed class BookMetadataTests
     [Fact]
     public void UpdateMetadata_ShouldPreserveImportedChapters()
     {
-        string tempFolder = Path.Combine(Path.GetTempPath(), $"webnovelpack-test-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tempFolder);
+        using var folder = new TempFolder();
 
-        try
+        File.WriteAllText(Path.Combine(folder.Path, "001.txt"), "Chapter One\n\nThe first chapter imports.");
+        File.WriteAllText(Path.Combine(folder.Path, "002.txt"), "Chapter Two\n\nThe second chapter imports.");
+
+        var service = new ChapterImportService();
+        var importResult = service.ImportFolderWithResult(folder.Path);
+        var originalChapters = importResult.Project.Chapters.ToList();
+
+        var result = importResult.Project.UpdateMetadata(new BookMetadata
         {
-            File.WriteAllText(Path.Combine(tempFolder, "001.txt"), "Chapter One\n\nThe first chapter imports.");
-            File.WriteAllText(Path.Combine(tempFolder, "002.txt"), "Chapter Two\n\nThe second chapter imports.");
+            Title = "The Lantern Door",
+            Author = "Mira Vale",
+            Language = "en",
+            Description = "A serialized fantasy novel."
+        });
 
-            var service = new ChapterImportService();
-            var importResult = service.ImportFolderWithResult(tempFolder);
-            var originalChapters = importResult.Project.Chapters.ToList();
-
-            var result = importResult.Project.UpdateMetadata(new BookMetadata
-            {
-                Title = "The Lantern Door",
-                Author = "Mira Vale",
-                Language = "en",
-                Description = "A serialized fantasy novel."
-            });
-
-            Assert.True(result.IsValid);
-            Assert.Equal(originalChapters, importResult.Project.Chapters);
-            Assert.Equal(["Chapter One", "Chapter Two"], importResult.Project.Chapters.Select(chapter => chapter.Title));
-            Assert.Equal("The Lantern Door", importResult.Project.Metadata.Title);
-        }
-        finally
-        {
-            Directory.Delete(tempFolder, recursive: true);
-        }
+        Assert.True(result.IsValid);
+        Assert.Equal(originalChapters, importResult.Project.Chapters);
+        Assert.Equal(["Chapter One", "Chapter Two"], importResult.Project.Chapters.Select(chapter => chapter.Title));
+        Assert.Equal("The Lantern Door", importResult.Project.Metadata.Title);
     }
 }

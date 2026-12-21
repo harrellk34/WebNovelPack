@@ -1,356 +1,71 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="WebNovelPack.App.MainWindow"
-        Title="WebNovelPack"
-        Width="1040"
-        Height="720"
-        MinWidth="820"
-        MinHeight="560"
-        Background="#F6F7F4">
-
-    <ScrollViewer VerticalScrollBarVisibility="Auto"
-                  HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="24"
-                    Spacing="18">
-            <StackPanel Spacing="4">
-                <TextBlock Text="WebNovelPack"
-                           FontSize="28"
-                           FontWeight="SemiBold"
-                           Foreground="#202426" />
-                <TextBlock Text="Package a folder of chapters into a clean EPUB."
-                           FontSize="14"
-                           Foreground="#626A70" />
+        Title="WebNovelPack" Icon="/Book.ico"
+        Width="1200" Height="760" MinWidth="850" MinHeight="520"
+        WindowStartupLocation="CenterScreen">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="HintBrush">#536373</SolidColorBrush>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="HintBrush">#A3B2C4</SolidColorBrush>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+    <Window.Styles>
+        <Style Selector="Button">
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="14,9"/>
+            <Setter Property="MinHeight" Value="36"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+        </Style>
+        <Style Selector="Button.flat">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        </Style>
+        <Style Selector="TextBox">
+            <Setter Property="PlaceholderForeground" Value="{DynamicResource HintBrush}"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="MinHeight" Value="36"/>
+        </Style>
+        <Style Selector="ComboBox">
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="MinHeight" Value="36"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        </Style>
+    </Window.Styles>
+    <Grid ColumnDefinitions="194,*" x:Name="Shell">
+        <Border x:Name="Rail" Padding="14,24,14,16">
+            <Grid RowDefinitions="Auto,*,Auto">
+                <StackPanel Orientation="Horizontal" Spacing="9" Margin="6,0,0,36">
+                    <Viewbox Width="29" Height="29">
+                        <Canvas Width="32" Height="32">
+                            <Path Fill="#49C7B4" Data="M0,8 L14,14 14,31 0,25Z M16,0 L18,5 23,7 18,9 16,14 14,9 9,7 14,5Z"/>
+                            <Path Fill="#379AAB" Data="M18,14 L32,8 32,25 18,31Z"/>
+                        </Canvas>
+                    </Viewbox>
+                    <TextBlock FontSize="16" FontWeight="Bold" VerticalAlignment="Center" Text="WebNovelPack"/>
+                </StackPanel>
+                <StackPanel Grid.Row="1" x:Name="Navigation" Spacing="6"/>
+                <StackPanel Grid.Row="2" x:Name="LowerRail" Spacing="12"/>
+            </Grid>
+        </Border>
+        <Grid Grid.Column="1" Margin="30,26,30,18" RowDefinitions="Auto,*,Auto">
+            <ContentControl x:Name="Heading" Margin="0,0,0,22"/>
+            <ContentControl Grid.Row="1" x:Name="Body"/>
+            <StackPanel Grid.Row="2" Spacing="6">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <ProgressBar x:Name="Busy" IsVisible="False" IsIndeterminate="True" Height="3"/>
+                    <Button Grid.Column="1" x:Name="StopCheck" Content="Cancel check" IsVisible="False"/>
+                </Grid>
+                <TextBlock x:Name="Notice" TextWrapping="Wrap" MaxLines="4" FontSize="13" Margin="0,8,0,0"/>
             </StackPanel>
-
-            <Border Background="#FFFFFF"
-                    BorderBrush="#D9DDD6"
-                    BorderThickness="1"
-                    CornerRadius="6"
-                    Padding="18">
-                <Grid ColumnDefinitions="*,Auto"
-                      RowDefinitions="Auto,Auto"
-                      ColumnSpacing="16"
-                      RowSpacing="10">
-                    <StackPanel Grid.Row="0"
-                                Grid.Column="0"
-                                Spacing="4">
-                        <TextBlock Text="1. Import chapters"
-                                   FontSize="18"
-                                   FontWeight="SemiBold"
-                                   Foreground="#202426" />
-                        <TextBlock Text="Supported: TXT, Markdown, and HTML chapter files."
-                                   Foreground="#626A70"
-                                   TextWrapping="Wrap" />
-                    </StackPanel>
-
-                    <Button Name="ImportFolderButton"
-                            Grid.Row="0"
-                            Grid.Column="1"
-                            MinWidth="170"
-                            HorizontalAlignment="Right"
-                            VerticalAlignment="Center"
-                            Padding="16,9"
-                            Background="#1D6F5F"
-                            Foreground="White"
-                            Content="Import Chapter Folder"
-                            Click="ImportFolderButton_Click" />
-
-                    <TextBlock Name="ImportStatusText"
-                               Grid.Row="1"
-                               Grid.Column="0"
-                               Grid.ColumnSpan="2"
-                               Text="No folder imported yet."
-                               Foreground="#485158"
-                               TextWrapping="Wrap" />
-                </Grid>
-            </Border>
-
-            <Border Background="#FFFFFF"
-                    BorderBrush="#D9DDD6"
-                    BorderThickness="1"
-                    CornerRadius="6"
-                    Padding="18">
-                <StackPanel Spacing="12">
-                    <Grid ColumnDefinitions="*,Auto"
-                          ColumnSpacing="16">
-                        <StackPanel Grid.Column="0"
-                                    Spacing="4">
-                            <TextBlock Text="2. Review chapter order and import results"
-                                       FontSize="18"
-                                       FontWeight="SemiBold"
-                                       Foreground="#202426" />
-                            <TextBlock Text="Chapters are sorted naturally by filename before export."
-                                       Foreground="#626A70"
-                                       TextWrapping="Wrap" />
-                        </StackPanel>
-
-                        <TextBlock Name="ChapterCountText"
-                                   Grid.Column="1"
-                                   VerticalAlignment="Center"
-                                   FontSize="16"
-                                   FontWeight="SemiBold"
-                                   Foreground="#1D6F5F"
-                                   Text="0 chapters" />
-                    </Grid>
-
-                    <Grid ColumnDefinitions="2*,*,*"
-                          ColumnSpacing="14">
-                        <Grid.Styles>
-                            <Style Selector="ListBox">
-                                <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
-                                <Setter Property="ItemTemplate">
-                                    <DataTemplate>
-                                        <TextBlock Text="{ReflectionBinding}"
-                                                   TextWrapping="Wrap" />
-                                    </DataTemplate>
-                                </Setter>
-                            </Style>
-                            <Style Selector="ListBoxItem">
-                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                            </Style>
-                        </Grid.Styles>
-                        <StackPanel Grid.Column="0"
-                                    Spacing="6">
-                            <TextBlock Text="Chapter preview"
-                                       FontWeight="SemiBold"
-                                       Foreground="#202426" />
-                            <ListBox Name="ChapterList"
-                                     MinHeight="190"
-                                     MaxHeight="280"
-                                     SelectionChanged="ChapterList_SelectionChanged" />
-                        </StackPanel>
-
-                        <StackPanel Grid.Column="1"
-                                    Spacing="6">
-                            <TextBlock Text="Skipped files"
-                                       FontWeight="SemiBold"
-                                       Foreground="#202426" />
-                            <ListBox Name="SkippedFilesList"
-                                     MinHeight="190"
-                                     MaxHeight="280" />
-                        </StackPanel>
-
-                        <StackPanel Grid.Column="2"
-                                    Spacing="6">
-                            <TextBlock Text="Import warnings"
-                                       FontWeight="SemiBold"
-                                       Foreground="#202426" />
-                            <ListBox Name="WarningsList"
-                                     MinHeight="190"
-                                     MaxHeight="280" />
-                        </StackPanel>
-                    </Grid>
-
-                    <StackPanel Spacing="10">
-                        <StackPanel Spacing="4">
-                            <TextBlock Text="Edit selected chapter"
-                                       FontWeight="SemiBold"
-                                       Foreground="#202426" />
-                            <TextBlock Name="ChapterEditorEmptyText"
-                                       Text="Select an imported chapter to edit its title and HTML content."
-                                       Foreground="#626A70"
-                                       TextWrapping="Wrap" />
-                        </StackPanel>
-
-                        <Grid Name="ChapterEditorFieldsPanel"
-                              ColumnDefinitions="Auto,*"
-                              RowDefinitions="Auto,Auto,Auto"
-                              ColumnSpacing="12"
-                              RowSpacing="10"
-                              IsVisible="False">
-                            <TextBlock Grid.Row="0"
-                                       Grid.Column="0"
-                                       VerticalAlignment="Center"
-                                       Text="Title"
-                                       Foreground="#30373B" />
-                            <TextBox Name="ChapterTitleTextBox"
-                                     Grid.Row="0"
-                                     Grid.Column="1" />
-
-                            <TextBlock Grid.Row="1"
-                                      Grid.Column="0"
-                                      VerticalAlignment="Top"
-                                      Text="Content"
-                                       Foreground="#30373B" />
-                            <TextBox Name="ChapterContentTextBox"
-                                     Grid.Row="1"
-                                     Grid.Column="1"
-                                     MinHeight="150"
-                                     AcceptsReturn="True"
-                                     TextWrapping="Wrap" />
-
-                            <StackPanel Grid.Row="2"
-                                        Grid.Column="1"
-                                        Orientation="Horizontal"
-                                        Spacing="12">
-                                <Button Name="SaveChapterChangesButton"
-                                        MinWidth="170"
-                                        Padding="14,8"
-                                        Content="Save Chapter Changes"
-                                        Click="SaveChapterChangesButton_Click"
-                                        IsEnabled="False" />
-                                <TextBlock Name="ChapterEditStatusText"
-                                           VerticalAlignment="Center"
-                                           Foreground="#485158"
-                                           TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Grid>
-                    </StackPanel>
-                </StackPanel>
-            </Border>
-
-            <Border Background="#FFFFFF"
-                    BorderBrush="#D9DDD6"
-                    BorderThickness="1"
-                    CornerRadius="6"
-                    Padding="18">
-                <StackPanel Spacing="12">
-                    <StackPanel Spacing="8">
-                        <TextBlock Text="3. Book details"
-                                   FontSize="18"
-                                   FontWeight="SemiBold"
-                                   Foreground="#202426" />
-                        <TextBlock Text="Title and author are required for EPUB export."
-                                   Foreground="#626A70"
-                                   TextWrapping="Wrap" />
-                        <Grid ColumnDefinitions="*,Auto"
-                              Background="#EEF6F3"
-                              ColumnSpacing="12"
-                              Margin="0,4,0,4">
-                            <TextBlock Grid.Column="0"
-                                       Margin="10"
-                                       VerticalAlignment="Center"
-                                       Text="Save book details before exporting."
-                                       Foreground="#485158"
-                                       TextWrapping="Wrap" />
-                            <Button Name="SaveMetadataButton"
-                                    Grid.Column="1"
-                                    MinWidth="150"
-                                    Margin="10"
-                                    HorizontalAlignment="Right"
-                                    VerticalAlignment="Center"
-                                    Padding="14,8"
-                                    Background="#1D6F5F"
-                                    Foreground="White"
-                                    Content="Save Metadata"
-                                    Click="SaveMetadataButton_Click" />
-                        </Grid>
-                    </StackPanel>
-
-                    <Grid ColumnDefinitions="Auto,*,Auto,*"
-                          RowDefinitions="Auto,Auto,Auto,Auto"
-                          ColumnSpacing="12"
-                          RowSpacing="10">
-                        <TextBlock Grid.Row="0"
-                                   Grid.Column="0"
-                                   VerticalAlignment="Center"
-                                   Text="Title"
-                                   Foreground="#30373B" />
-                        <TextBox Name="TitleTextBox"
-                                 Grid.Row="0"
-                                 Grid.Column="1" />
-
-                        <TextBlock Grid.Row="0"
-                                   Grid.Column="2"
-                                   VerticalAlignment="Center"
-                                   Text="Author"
-                                   Foreground="#30373B" />
-                        <TextBox Name="AuthorTextBox"
-                                 Grid.Row="0"
-                                 Grid.Column="3" />
-
-                        <TextBlock Grid.Row="1"
-                                   Grid.Column="0"
-                                   VerticalAlignment="Center"
-                                   Text="Language"
-                                   Foreground="#30373B" />
-                        <TextBox Name="LanguageTextBox"
-                                 Grid.Row="1"
-                                 Grid.Column="1" />
-
-                        <TextBlock Grid.Row="1"
-                                   Grid.Column="2"
-                                   VerticalAlignment="Center"
-                                   Text="Identifier"
-                                   Foreground="#30373B" />
-                        <TextBox Name="IdentifierTextBox"
-                                 Grid.Row="1"
-                                 Grid.Column="3" />
-
-                        <TextBlock Grid.Row="2"
-                                   Grid.Column="0"
-                                   VerticalAlignment="Top"
-                                   Text="Description"
-                                   Foreground="#30373B" />
-                        <TextBox Name="DescriptionTextBox"
-                                 Grid.Row="2"
-                                 Grid.Column="1"
-                                 Grid.ColumnSpan="3"
-                                 MinHeight="76"
-                                 AcceptsReturn="True"
-                                 TextWrapping="Wrap" />
-
-                        <StackPanel Grid.Row="3"
-                                    Grid.Column="1"
-                                    Grid.ColumnSpan="3"
-                                    Spacing="4">
-                            <TextBlock Name="MetadataUnsavedText"
-                                       Text="Unsaved book details. Click Save Metadata to apply changes before exporting."
-                                       IsVisible="False"
-                                       FontWeight="SemiBold"
-                                       Foreground="#485158"
-                                       TextWrapping="Wrap" />
-                            <TextBlock Name="MetadataStatusText"
-                                       Foreground="#485158"
-                                       TextWrapping="Wrap" />
-                        </StackPanel>
-                    </Grid>
-                </StackPanel>
-            </Border>
-
-            <Border Background="#FFFFFF"
-                    BorderBrush="#D9DDD6"
-                    BorderThickness="1"
-                    CornerRadius="6"
-                    Padding="18">
-                <Grid ColumnDefinitions="*,Auto"
-                      RowDefinitions="Auto,Auto"
-                      ColumnSpacing="16"
-                      RowSpacing="10">
-                    <StackPanel Grid.Row="0"
-                                Grid.Column="0"
-                                Spacing="4">
-                        <TextBlock Text="4. Export EPUB"
-                                   FontSize="18"
-                                   FontWeight="SemiBold"
-                                   Foreground="#202426" />
-                        <TextBlock Name="ExportReadinessText"
-                                   Text="Import chapters before exporting."
-                                   Foreground="#626A70"
-                                   TextWrapping="Wrap" />
-                    </StackPanel>
-
-                    <Button Name="ExportEpubButton"
-                            Grid.Row="0"
-                            Grid.Column="1"
-                            MinWidth="140"
-                            HorizontalAlignment="Right"
-                            VerticalAlignment="Center"
-                            Padding="16,9"
-                            Background="#1D6F5F"
-                            Foreground="White"
-                            Content="Export EPUB"
-                            Click="ExportEpubButton_Click"
-                            IsEnabled="False" />
-
-                    <TextBlock Name="ExportStatusText"
-                               Grid.Row="1"
-                               Grid.Column="0"
-                               Grid.ColumnSpan="2"
-                               Foreground="#485158"
-                               TextWrapping="Wrap" />
-                </Grid>
-            </Border>
-        </StackPanel>
-    </ScrollViewer>
+        </Grid>
+    </Grid>
 </Window>

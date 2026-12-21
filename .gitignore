@@ -18,3 +18,12 @@ TestResults/
 
 .DS_Store
 Thumbs.db
+
+.idea/
+.avalonia-build-tasks/
+artifacts/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.log

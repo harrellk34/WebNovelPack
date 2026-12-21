@@ -8,9 +8,6 @@ namespace WebNovelPack.Core.Importing;
 public sealed class ChapterImportService
 {
     private const int ShortContentThreshold = 80;
-    private const string ContentCleanupXPath = "//script|//style|//nav|//footer|//header";
-    private const string ExtraCleanupXPath = "//form|//button|//noscript";
-
     private static readonly string[] SupportedExtensions =
     [
         ".txt",
@@ -57,7 +54,7 @@ public sealed class ChapterImportService
         }
 
         return LooksLikeHtml(content)
-            ? NormalizeHtmlFragment(content).Html
+            ? HtmlChapterExtractor.NormalizeFragment(content).Html
             : PlainTextToHtml(content);
     }
 
@@ -181,7 +178,15 @@ public sealed class ChapterImportService
 
         try
         {
-            string rawText = File.ReadAllText(path);
+            if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+                return FileValidationResult.Invalid("Linked files are not imported.");
+
+            using var file = File.OpenRead(path);
+            if (file.Length > 8 * 1024 * 1024)
+                return FileValidationResult.Invalid("Chapter exceeds the 8 MiB import limit.");
+
+            using var reader = new StreamReader(file);
+            string rawText = reader.ReadToEnd();
 
             if (string.IsNullOrWhiteSpace(rawText))
             {
@@ -242,7 +247,6 @@ public sealed class ChapterImportService
         HtmlDocument? sanitizedHtmlDocument = null;
         string htmlBody = extension switch
         {
-            ".txt" => PlainTextToHtml(rawText),
             ".md" or ".markdown" => Markdown.ToHtml(rawText),
             ".html" or ".htm" => ExtractReadableHtml(rawText, path, warnings, auditLog, out sanitizedHtmlDocument),
             _ => PlainTextToHtml(rawText)
@@ -258,7 +262,7 @@ public sealed class ChapterImportService
                 : "Chapter title detected.",
             path);
 
-        if (GetReadableTextLength(rawText, extension) < ShortContentThreshold)
+        if (HtmlChapterExtractor.GetReadableTextLength(htmlBody, extension) < ShortContentThreshold)
         {
             warnings.Add(new ImportWarning
             {
@@ -326,18 +330,7 @@ public sealed class ChapterImportService
         List<ImportAuditEvent> auditLog,
         out HtmlDocument sanitizedDocument)
     {
-        var document = new HtmlDocument();
-        document.LoadHtml(html);
-
-        int removedNodeCount = RemoveReadingChromeAndUnsafeHtml(document);
-        sanitizedDocument = document;
-
-        HtmlNode? bestNode = FindBestContentNode(document);
-
-        string cleaned = bestNode?.InnerHtml ?? document.DocumentNode.InnerHtml;
-
-        var normalized = NormalizeHtmlFragment(cleaned);
-        removedNodeCount += normalized.RemovedNodeCount;
+        var (body, removedNodeCount) = HtmlChapterExtractor.Extract(html, out sanitizedDocument);
 
         AddAuditEvent(
             auditLog,
@@ -357,7 +350,7 @@ public sealed class ChapterImportService
             });
         }
 
-        return normalized.Html;
+        return body;
     }
 
     private static void AddAuditEvent(
@@ -377,95 +370,10 @@ public sealed class ChapterImportService
         });
     }
 
-    private static int RemoveNodes(HtmlDocument document, string xpath)
-    {
-        var nodes = document.DocumentNode.SelectNodes(xpath);
-
-        if (nodes is null)
-        {
-            return 0;
-        }
-
-        int count = nodes.Count;
-
-        foreach (var node in nodes.ToList())
-        {
-            node.Remove();
-        }
-
-        return count;
-    }
-
-    private static HtmlNode? FindBestContentNode(HtmlDocument document)
-    {
-        var candidates = document.DocumentNode
-            .SelectNodes("//article|//main|//section|//div|//body");
-
-        if (candidates is null)
-        {
-            return document.DocumentNode.SelectSingleNode("//body");
-        }
-
-        return candidates
-            .OrderByDescending(ScoreNode)
-            .FirstOrDefault();
-    }
-
-    private static int ScoreNode(HtmlNode node)
-    {
-        int paragraphCount = node.SelectNodes(".//p")?.Count ?? 0;
-        int headingCount = node.SelectNodes(".//h1|.//h2|.//h3")?.Count ?? 0;
-        int linkCount = node.SelectNodes(".//a")?.Count ?? 0;
-        int textLength = NormalizeWhitespace(node.InnerText).Length;
-
-        return textLength + (paragraphCount * 100) + (headingCount * 50) - (linkCount * 25);
-    }
-
-    private static HtmlExtractionResult NormalizeHtmlFragment(string html)
-    {
-        var document = new HtmlDocument();
-        document.LoadHtml(html);
-
-        int removedNodeCount = RemoveReadingChromeAndUnsafeHtml(document);
-
-        return new HtmlExtractionResult(document.DocumentNode.InnerHtml.Trim(), removedNodeCount);
-    }
-
-    private static string NormalizeWhitespace(string value)
-    {
-        return string.Join(" ", value.Split(default(string[]), StringSplitOptions.RemoveEmptyEntries));
-    }
-
     private static bool LooksLikeHtml(string value)
     {
         return value.Contains('<') && value.Contains('>');
     }
-
-    private static int GetReadableTextLength(string rawText, string extension)
-    {
-        if (extension is ".html" or ".htm")
-        {
-            var document = new HtmlDocument();
-            document.LoadHtml(rawText);
-
-            RemoveReadingChromeAndUnsafeHtml(document);
-
-            return NormalizeWhitespace(WebUtility.HtmlDecode(document.DocumentNode.InnerText)).Length;
-        }
-
-        return NormalizeWhitespace(rawText).Length;
-    }
-
-    private static int RemoveReadingChromeAndUnsafeHtml(HtmlDocument document)
-    {
-        int removedNodeCount = RemoveNodes(document, ContentCleanupXPath);
-        var sanitization = HtmlChapterSanitizer.Sanitize(document);
-        RemoveNodes(document, ExtraCleanupXPath);
-
-        return removedNodeCount + sanitization.TotalRemoved;
-    }
-
-    private sealed record HtmlExtractionResult(string Html, int RemovedNodeCount);
 
     private sealed record FileValidationResult(bool IsValid, string? RawText, string? Reason)
     {

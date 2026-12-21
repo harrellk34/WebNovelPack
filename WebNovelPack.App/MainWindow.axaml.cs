@@ -1,406 +1,187 @@
-using Avalonia.Controls;
-using Avalonia.Interactivity;
-using System;
-using System.Linq;
-using System.Threading.Tasks;
-using WebNovelPack.Core.Exporting;
-using WebNovelPack.Core.Importing;
-using WebNovelPack.Core.Models;
+using System.Text.Json;
+using Avalonia.Input;
+using Avalonia.VisualTree;
+using Avalonia.Styling;
+using WebNovelPack.Core.Sources;
 
 namespace WebNovelPack.App;
 
 public partial class MainWindow : Window
 {
-    private static readonly string[] EmptyChaptersMessage =
-    [
-        "No chapters imported yet. Imported chapters will appear here in export order."
-    ];
+    private static readonly string DataFolder = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WebNovelPack");
+    private static readonly string PreferencesPath = Path.Combine(DataFolder, "preferences.json");
+    private static readonly string[] Pages = ["Library", "Add novel", "Downloads", "Updates", "Exports", "Settings"];
+    private static readonly string[] Shelves = ["Reading", "Plan to Read", "Completed", "On Hold", "Dropped", "Archived"];
 
-    private static readonly string[] EmptySkippedFilesMessage =
-    [
-        "No skipped files yet."
-    ];
+    private sealed class Preferences
+    {
+        public bool Light { get; set; }
+        public bool List { get; set; }
+        public int CoverWidth { get; set; } = 166;
+        public bool Dates { get; set; } = true;
+        public int Delay { get; set; } = 4;
+    }
 
-    private static readonly string[] EmptyWarningsMessage =
-    [
-        "No import warnings yet."
-    ];
-
-    private readonly ChapterImportService _chapterImportService = new();
-    private readonly EpubExportService _epubExportService = new();
-    private BookProject _currentProject = new();
-    private string? _selectedChapterId;
+    private Preferences preferences = new();
+    private LibraryStore store = null!;
+    private NovelSource source = null!;
+    private List<Novel> novels = [];
+    private readonly List<Button> links = [];
+    private int page;
+    private TextBox? search;
+    private IBrush Muted => Ink(preferences.Light ? "#536373" : "#A3B2C4");
+    private IBrush Accent => Ink(preferences.Light ? "#006B61" : "#64DDC5");
+    private IBrush Amber => Ink(preferences.Light ? "#965100" : "#FFC36A");
+    private IBrush Danger => Ink(preferences.Light ? "#AC2238" : "#FF8892");
+    private IBrush Surface => Ink(preferences.Light ? "#FFFFFF" : "#202832");
+    private IBrush Selected => Ink(preferences.Light ? "#D3F3ED" : "#1F3D40");
 
     public MainWindow()
     {
         InitializeComponent();
-        ResetReviewLists();
-        LoadMetadataFields(_currentProject.Metadata);
-        TitleTextBox.TextChanged += MetadataField_TextChanged;
-        AuthorTextBox.TextChanged += MetadataField_TextChanged;
-        LanguageTextBox.TextChanged += MetadataField_TextChanged;
-        DescriptionTextBox.TextChanged += MetadataField_TextChanged;
-        IdentifierTextBox.TextChanged += MetadataField_TextChanged;
-        RefreshExportReadiness();
-    }
-
-    private async void ImportFolderButton_Click(object? sender, RoutedEventArgs e)
-    {
-        string? folderPath = await PickFolderPathAsync("Select folder containing chapter files");
-
-        if (folderPath is null)
+        Opened += async (_, _) => await Guard(async () =>
         {
-            return;
-        }
-
-        if (folderPath.Length == 0)
-        {
-            SetStatus(ImportStatusText, "Could not read selected folder path.");
-            return;
-        }
-
-        try
-        {
-            var result = _chapterImportService.ImportFolderWithResult(folderPath);
-            result.Project.Metadata = _currentProject.Metadata;
-            _currentProject = result.Project;
-            LoadMetadataFields(_currentProject.Metadata);
-            ResetChapterEditor();
-            ShowImportResult(result);
-
-            SetStatus(ImportStatusText, FormatImportSummary(result));
-            SetStatus(ExportStatusText, "");
-            RefreshExportReadiness();
-        }
-        catch (Exception ex)
-        {
-            _currentProject = new BookProject { Metadata = _currentProject.Metadata };
-            SetStatus(ImportStatusText, $"Import failed: {ex.Message}");
-            SetStatus(ExportStatusText, "");
-            ResetReviewLists();
-            RefreshExportReadiness();
-        }
-    }
-
-    private async void ExportEpubButton_Click(object? sender, RoutedEventArgs e)
-    {
-        if (_currentProject.Chapters.Count == 0)
-        {
-            SetStatus(ExportStatusText, "Cannot export EPUB because no chapters have been imported.");
-            return;
-        }
-
-        var metadataValidation = _currentProject.Metadata.Validate();
-
-        if (!metadataValidation.IsValid)
-        {
-            SetStatus(ExportStatusText, metadataValidation.Message);
-            return;
-        }
-
-        string? outputFolder = await PickFolderPathAsync("Select EPUB output folder");
-
-        if (outputFolder is null)
-        {
-            SetStatus(ExportStatusText, "Export canceled.");
-            return;
-        }
-
-        if (outputFolder.Length == 0)
-        {
-            SetStatus(ExportStatusText, "Could not read selected output folder path.");
-            return;
-        }
-
-        try
-        {
-            var exportResult = _epubExportService.Export(_currentProject, outputFolder, null);
-
-            if (exportResult.IsSuccess)
+            await Task.Run(() =>
             {
-                SetStatus(ExportStatusText, $"Export successful: {exportResult.OutputPath}");
-            }
-            else
-            {
-                SetStatus(ExportStatusText, exportResult.Message ?? "Export failed.");
-            }
-        }
-        catch (Exception ex)
-        {
-            SetStatus(ExportStatusText, $"Unexpected export failure: {ex.Message}");
-        }
-    }
-
-    private void SaveMetadataButton_Click(object? sender, RoutedEventArgs e)
-    {
-        var candidate = new BookMetadata
-        {
-            Title = TitleTextBox.Text ?? "",
-            Author = AuthorTextBox.Text ?? "",
-            Language = LanguageTextBox.Text ?? "",
-            Description = DescriptionTextBox.Text ?? "",
-            Identifier = IdentifierTextBox.Text
-        };
-
-        var result = _currentProject.UpdateMetadata(candidate);
-
-        if (!result.IsValid)
-        {
-            SetStatus(MetadataStatusText, result.Message);
-            RefreshExportReadiness();
-            return;
-        }
-
-        LoadMetadataFields(_currentProject.Metadata);
-        SetStatus(MetadataStatusText, "Metadata saved.");
-        RefreshExportReadiness();
-    }
-
-    private void ChapterList_SelectionChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (ChapterList.SelectedItem is not ChapterListItem selectedItem)
-        {
-            ResetChapterEditor();
-            return;
-        }
-
-        var chapter = FindChapter(selectedItem.ChapterId);
-
-        if (chapter is null)
-        {
-            ResetChapterEditor();
-            SetStatus(ChapterEditStatusText, "Selected chapter could not be found.");
-            return;
-        }
-
-        _selectedChapterId = chapter.Id;
-        ChapterTitleTextBox.Text = chapter.Title;
-        ChapterContentTextBox.Text = chapter.HtmlBody;
-        ChapterEditorFieldsPanel.IsVisible = true;
-        ChapterEditorEmptyText.Text = "Edit the title and HTML content, or replace the content with plain text. Click Save Chapter Changes before selecting another chapter or exporting. Changes apply only to this session; source files are unchanged.";
-        SaveChapterChangesButton.IsEnabled = true;
-        SetStatus(ChapterEditStatusText, "");
-    }
-
-    private void SaveChapterChangesButton_Click(object? sender, RoutedEventArgs e)
-    {
-        var chapter = GetSelectedChapter();
-
-        if (chapter is null)
-        {
-            ResetChapterEditor();
-            SetStatus(ChapterEditStatusText, "Select a chapter before saving changes.");
-            return;
-        }
-
-        string title = ChapterTitleTextBox.Text?.Trim() ?? "";
-
-        if (string.IsNullOrWhiteSpace(title))
-        {
-            SetStatus(ChapterEditStatusText, "Chapter title is required.");
-            return;
-        }
-
-        chapter.Title = title;
-        chapter.HtmlBody = _chapterImportService.NormalizeEditedChapterContent(ChapterContentTextBox.Text ?? "");
-
-        RefreshChapterPreview(chapter.Id);
-        SetStatus(ChapterEditStatusText, "Chapter changes saved.");
-    }
-
-    private void LoadMetadataFields(BookMetadata metadata)
-    {
-        TitleTextBox.Text = metadata.Title;
-        AuthorTextBox.Text = metadata.Author;
-        LanguageTextBox.Text = metadata.Language;
-        DescriptionTextBox.Text = metadata.Description;
-        IdentifierTextBox.Text = metadata.Identifier ?? "";
-        RefreshMetadataUnsavedIndicator();
-        SetStatus(MetadataStatusText, "");
-    }
-
-    private void MetadataField_TextChanged(object? sender, TextChangedEventArgs e)
-    {
-        RefreshMetadataUnsavedIndicator();
-    }
-
-    private void RefreshMetadataUnsavedIndicator()
-    {
-        var metadata = _currentProject.Metadata;
-        bool hasUnsavedChanges =
-            (TitleTextBox.Text ?? "") != metadata.Title ||
-            (AuthorTextBox.Text ?? "") != metadata.Author ||
-            (LanguageTextBox.Text ?? "") != metadata.Language ||
-            (DescriptionTextBox.Text ?? "") != metadata.Description ||
-            (IdentifierTextBox.Text ?? "") != (metadata.Identifier ?? "");
-
-        MetadataUnsavedText.IsVisible = hasUnsavedChanges;
-
-        if (hasUnsavedChanges)
-        {
-            SetStatus(MetadataStatusText, "");
-        }
-    }
-
-    private async Task<string?> PickFolderPathAsync(string title)
-    {
-        var folders = await StorageProvider.OpenFolderPickerAsync(new()
-        {
-            Title = title,
-            AllowMultiple = false
+                store = new LibraryStore(Path.Combine(DataFolder, "library.db"));
+                if (File.Exists(PreferencesPath))
+                {
+                    try { preferences = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(PreferencesPath)) ?? new(); }
+                    catch (JsonException) { preferences = new(); }
+                }
+                source = new NovelSource(Math.Clamp(preferences.Delay, 3, 60));
+            });
+            ApplyTheme();
+            await Navigate(0);
+            if (Pending > 0) StartQueue();
         });
-
-        if (folders.Count == 0)
+        StopCheck.Click += (_, _) => checkCancellation?.Cancel();
+        Closed += (_, _) =>
         {
-            return null;
-        }
-
-        string? folderPath = folders[0].Path.LocalPath;
-
-        return string.IsNullOrWhiteSpace(folderPath)
-            ? ""
-            : folderPath;
+            downloads?.Cancel();
+            checkCancellation?.Cancel();
+        };
+        KeyDown += async (_, e) =>
+        {
+            if (e.KeyModifiers != KeyModifiers.Control || Busy.IsVisible || links.Count == 0) return;
+            if (e.Key == Key.F) search?.Focus();
+            if (e.Key == Key.N) await Guard(() => Navigate(1));
+            if (e.Key == Key.L) await Guard(() => Navigate(0));
+        };
     }
 
-    private void ShowImportResult(ImportResult result)
+    private void ApplyTheme()
     {
-        RefreshChapterPreview();
-
-        SkippedFilesList.ItemsSource = result.Preview.SkippedFiles.Count == 0
-            ? EmptySkippedFilesMessage
-            : result.Preview.SkippedFiles
-                .Select(FormatSkippedFile)
-                .ToList();
-
-        WarningsList.ItemsSource = result.Warnings.Count == 0
-            ? EmptyWarningsMessage
-            : result.Warnings
-                .Select(FormatWarning)
-                .ToList();
+        RequestedThemeVariant = preferences.Light ? ThemeVariant.Light : ThemeVariant.Dark;
+        Background = Ink(preferences.Light ? "#F3F6F8" : "#131921");
+        Rail.Background = Ink(preferences.Light ? "#E5EBF0" : "#10151C");
+        Foreground = Ink(preferences.Light ? "#172634" : "#EFF4FA");
+        Notice.Foreground = Accent;
+        links.Clear();
+        Navigation.Children.Clear();
+        LowerRail.Children.Clear();
+        foreach (var name in Pages)
+        {
+            int index = links.Count;
+            var link = ActionButton(name, () => Navigate(index), icon: name);
+            link.Classes.Add("flat");
+            link.Height = 43;
+            links.Add(link);
+            (index == 5 ? LowerRail : Navigation).Children.Add(link);
+        }
+        LowerRail.Children.Add(Label("   Version 1.3", 12, Muted));
     }
 
-    private void ResetReviewLists()
+    private Task SavePreferences() => Task.Run(() =>
     {
-        ChapterList.ItemsSource = EmptyChaptersMessage;
-        SkippedFilesList.ItemsSource = EmptySkippedFilesMessage;
-        WarningsList.ItemsSource = EmptyWarningsMessage;
-        ChapterCountText.Text = "0 chapters";
-        ResetChapterEditor();
-    }
+        File.WriteAllText(PreferencesPath + ".tmp", JsonSerializer.Serialize(preferences));
+        File.Move(PreferencesPath + ".tmp", PreferencesPath, true);
+    });
 
-    private void RefreshChapterPreview(string? chapterIdToSelect = null)
+    private async Task Guard(Func<Task> action, string operation = "Navigation")
     {
-        if (_currentProject.Chapters.Count == 0)
+        if (Busy.IsVisible) return;
+        Busy.IsVisible = true;
+        Rail.IsEnabled = Heading.IsEnabled = Body.IsEnabled = false;
+        Notice.Foreground = Accent;
+        Notice.Text = "";
+        CrashLog.Operation = operation;
+        try { await action(); }
+        catch (OperationCanceledException) { Notice.Text = "Check stopped or timed out."; }
+        catch (Exception error) { CrashLog.Write(error, operation); Notice.Foreground = Danger; Notice.Text = error.Message; }
+        finally
         {
-            ChapterList.ItemsSource = EmptyChaptersMessage;
-            ResetChapterEditor();
-            return;
-        }
-
-        var items = _currentProject.Chapters
-            .OrderBy(chapter => chapter.Order)
-            .Select(chapter => new ChapterListItem(chapter.Id, FormatChapterItem(chapter)))
-            .ToList();
-
-        ChapterList.ItemsSource = items;
-
-        if (chapterIdToSelect is not null)
-        {
-            ChapterList.SelectedItem = items.FirstOrDefault(item => item.ChapterId == chapterIdToSelect);
-        }
-    }
-
-    private void ResetChapterEditor()
-    {
-        _selectedChapterId = null;
-        ChapterList.SelectedItem = null;
-        ChapterTitleTextBox.Text = "";
-        ChapterContentTextBox.Text = "";
-        ChapterEditorFieldsPanel.IsVisible = false;
-        ChapterEditorEmptyText.Text = _currentProject.Chapters.Count == 0
-            ? "Import chapters before editing."
-            : "Select an imported chapter to edit its title and HTML content.";
-        SaveChapterChangesButton.IsEnabled = false;
-        SetStatus(ChapterEditStatusText, "");
-    }
-
-    private void RefreshExportReadiness()
-    {
-        int chapterCount = _currentProject.Chapters.Count;
-        ChapterCountText.Text = chapterCount == 1
-            ? "1 chapter"
-            : $"{chapterCount} chapters";
-
-        var metadataValidation = _currentProject.Metadata.Validate();
-        bool canExport = chapterCount > 0 && metadataValidation.IsValid;
-        ExportEpubButton.IsEnabled = canExport;
-
-        if (chapterCount == 0)
-        {
-            ExportReadinessText.Text = "Import chapters before exporting.";
-        }
-        else if (!metadataValidation.IsValid)
-        {
-            ExportReadinessText.Text = "Save title and author before exporting.";
-        }
-        else
-        {
-            ExportReadinessText.Text = $"Ready to export {chapterCount} chapter(s).";
+            Rail.IsEnabled = Heading.IsEnabled = Body.IsEnabled = true;
+            Busy.IsVisible = false;
+            CrashLog.Operation = "Viewing";
         }
     }
 
-    private static void SetStatus(TextBlock target, string message)
+    private Button ActionButton(string title, Func<Task> action, bool primary = false, string? icon = null)
     {
-        target.Text = message;
-    }
-
-    private static string FormatImportSummary(ImportResult result)
-    {
-        return $"Discovered {result.Report.TotalFilesDiscovered} file(s); imported {result.Report.SuccessfullyProcessed}; skipped {result.Report.SkippedCount}.";
-    }
-
-    private Chapter? GetSelectedChapter()
-    {
-        return _selectedChapterId is null
-            ? null
-            : FindChapter(_selectedChapterId);
-    }
-
-    private Chapter? FindChapter(string chapterId)
-    {
-        return _currentProject.Chapters.FirstOrDefault(chapter => chapter.Id == chapterId);
-    }
-
-    private static string FormatChapterItem(Chapter chapter)
-    {
-        string sourceFormat = System.IO.Path.GetExtension(chapter.SourcePath).ToLowerInvariant();
-        string format = string.IsNullOrWhiteSpace(sourceFormat)
-            ? ""
-            : $" [{sourceFormat}]";
-        string fileName = string.IsNullOrWhiteSpace(chapter.SourcePath)
-            ? "edited chapter"
-            : System.IO.Path.GetFileName(chapter.SourcePath);
-
-        return $"{chapter.Order}. {chapter.Title} - {fileName}{format}";
-    }
-
-    private static string FormatSkippedFile(SkippedFileReport skippedFile)
-    {
-        return $"{skippedFile.FileName} - {skippedFile.Reason}";
-    }
-
-    private static string FormatWarning(ImportWarning warning)
-    {
-        return warning.SourcePath is null
-            ? warning.Message
-            : $"{warning.Message} ({System.IO.Path.GetFileName(warning.SourcePath)})";
-    }
-
-    private sealed record ChapterListItem(string ChapterId, string DisplayText)
-    {
-        public override string ToString()
+        var color = primary ? Ink("#092A29") : Foreground!;
+        var button = new Button { Content = icon == null ? title : Row(10, Icon(icon, color), Label(title)) };
+        if (primary)
         {
-            return DisplayText;
+            button.Background = Ink("#5EDBC3");
+            button.Foreground = color;
+        }
+        button.Click += async (_, _) => await Guard(action, title);
+        return button;
+    }
+
+    private Button Command(string title, Action action, bool primary = false, string? icon = null) =>
+        ActionButton(title, () => { action(); return Task.CompletedTask; }, primary, icon);
+
+    private Border Card(Control child, int padding = 20) => new()
+    {
+        Background = Surface,
+        CornerRadius = new CornerRadius(9),
+        Padding = new Thickness(padding),
+        Child = child
+    };
+
+    private Control Field(string caption, Control input) => Stack(6, Label(caption, 13, Muted), input);
+
+    private Action? rememberScroll;
+    private readonly Dictionary<string, Vector> offsets = [];
+
+    private void RememberScroll(string key, Control content)
+    {
+        ScrollViewer? Viewer() => content as ScrollViewer ?? content.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+        rememberScroll = () => offsets[key] = Viewer()?.Offset ?? default;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (offsets.TryGetValue(key, out var offset) && Viewer() is { } viewer)
+                viewer.Offset = offset;
+        }, Avalonia.Threading.DispatcherPriority.Loaded);
+    }
+
+    private void ShowPage(int index, string title, Control content, Control? actions = null)
+    {
+        rememberScroll?.Invoke();
+        rememberScroll = null;
+        page = index;
+        CrashLog.Screen = Pages[index];
+        foreach (var link in links) link.Background = link == links[index] ? Selected : Brushes.Transparent;
+        Heading.Content = Columns("*,Auto", Line(title, 26, bold: true), actions ?? new Border());
+        Body.Content = content;
+        if (search != null && !content.GetVisualDescendants().Contains(search)) search = null;
+    }
+
+    private async Task Navigate(int index)
+    {
+        search = null;
+        if (index is not (1 or 5)) novels = await Task.Run(() => store.All());
+        switch (index)
+        {
+            case 0: ShowLibrary(); break;
+            case 1: ShowAdd(); break;
+            case 2: ShowDownloads(); break;
+            case 3: ShowUpdates(); break;
+            case 4: ShowHistory(novels); break;
+            case 5: ShowSettings(); break;
         }
     }
 }

@@ -7,6 +7,9 @@ public sealed class BookMetadata
     public string Language { get; set; } = "en";
     public string Description { get; set; } = "";
     public string? Identifier { get; set; }
+    public string SourceUrl { get; set; } = "";
+    public string Series { get; set; } = "";
+    public int VolumeNumber { get; set; }
 
     public static BookMetadataValidationResult Create(
         string? title,
@@ -54,7 +57,14 @@ public sealed class BookMetadata
 
     public BookMetadataValidationResult Validate()
     {
-        return Create(Title, Author, Language, Description, Identifier);
+        var result = Create(Title, Author, Language, Description, Identifier);
+        if (result.Metadata is { } metadata)
+        {
+            metadata.SourceUrl = SourceUrl.Trim();
+            metadata.Series = Series.Trim();
+            metadata.VolumeNumber = VolumeNumber;
+        }
+        return result;
     }
 
     private static string NormalizeRequired(string? value)

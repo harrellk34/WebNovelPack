@@ -9,7 +9,7 @@ public sealed class EpubExportServiceTests
     [Fact]
     public void Export_WithValidProject_ShouldSucceedAndCreateFile()
     {
-        using var tempFolder = TempFolder.Create();
+        using var tempFolder = new TempFolder();
         var project = CreateProject();
         var service = new EpubExportService();
 
@@ -25,7 +25,7 @@ public sealed class EpubExportServiceTests
     [Fact]
     public void Export_WithValidProject_ShouldCreateMinimalEpubStructure()
     {
-        using var tempFolder = TempFolder.Create();
+        using var tempFolder = new TempFolder();
         var project = CreateProject();
         var service = new EpubExportService();
 
@@ -51,7 +51,7 @@ public sealed class EpubExportServiceTests
     [Fact]
     public void Export_WithValidProject_ShouldIncludeMetadataAndChapterContent()
     {
-        using var tempFolder = TempFolder.Create();
+        using var tempFolder = new TempFolder();
         var project = CreateProject();
         var service = new EpubExportService();
 
@@ -75,7 +75,7 @@ public sealed class EpubExportServiceTests
     [Fact]
     public void Export_WithInvalidMetadata_ShouldFailCleanly()
     {
-        using var tempFolder = TempFolder.Create();
+        using var tempFolder = new TempFolder();
         var project = new BookProject
         {
             Metadata = new BookMetadata { Title = "", Author = "Test Author", Language = "en" },
@@ -94,7 +94,7 @@ public sealed class EpubExportServiceTests
     [Fact]
     public void Export_WithNoChapters_ShouldFailCleanly()
     {
-        using var tempFolder = TempFolder.Create();
+        using var tempFolder = new TempFolder();
         var project = new BookProject
         {
             Metadata = new BookMetadata { Title = "Sample Book", Author = "Test Author", Language = "en" }
@@ -112,7 +112,7 @@ public sealed class EpubExportServiceTests
     [Fact]
     public void Export_WithUnsafeOutputPath_ShouldFailCleanly()
     {
-        using var tempFolder = TempFolder.Create();
+        using var tempFolder = new TempFolder();
         var project = CreateProject();
         var service = new EpubExportService();
 
@@ -154,30 +154,5 @@ public sealed class EpubExportServiceTests
         using var stream = entry!.Open();
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd();
-    }
-
-    private sealed class TempFolder : IDisposable
-    {
-        private TempFolder(string path)
-        {
-            Path = path;
-        }
-
-        public string Path { get; }
-
-        public static TempFolder Create()
-        {
-            string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"webnovelpack-epub-test-{Guid.NewGuid():N}");
-            Directory.CreateDirectory(path);
-            return new TempFolder(path);
-        }
-
-        public void Dispose()
-        {
-            if (Directory.Exists(Path))
-            {
-                Directory.Delete(Path, recursive: true);
-            }
-        }
     }
 }

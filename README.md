@@ -1,114 +1,48 @@
 # WebNovelPack
 
-WebNovelPack is a C#/.NET desktop app for packaging a folder of web novel or serial-fiction chapters into a single EPUB file.
+WebNovelPack is a Windows desktop app for turning saved chapters and web serials into EPUB 3 books. I built it to keep up with ongoing stories without sorting hundreds of files or figuring out where the last volume ended.
 
-It is designed for chapters saved as individual files, with import validation, readable chapter titles, metadata entry, and a simple Avalonia export workflow.
+![WebNovelPack library showing five fictional books and their saved chapter counts](assets/library.png)
 
-## v0.1 Status
+The library tracks downloads, exports and reading progress separately. You can edit titles and metadata, preview the cleaned text, check chapter warnings and split a long series into volumes. When you reopen a book, unexported chapters are selected by default.
 
-WebNovelPack is prepared for a polished v0.1 release. The current version can import chapters, preview import results, edit chapter titles and content, edit book metadata, and export an EPUB.
+## Install on Windows x64
 
+Download `WebNovelPack-1.3.0-win-x64.zip` from the [latest release](https://github.com/harrellk34/WebNovelPack/releases/latest). Extract the entire archive and run `WebNovelPack.exe` from the extracted folder. The portable build includes .NET and is unsigned. If you have the source code, use the build commands below.
 
-## Features
+The library and preferences live in `%LOCALAPPDATA%\WebNovelPack`. Use **Settings** to back up the library and **Recently Removed** to restore a book. Keep a separate copy of your exported EPUBs.
 
-- Import chapters from a folder.
-- Support TXT, Markdown, and HTML chapter files.
-- Sort imported chapters in natural filename order, such as `chapter2` before `chapter10`.
-- Detect chapter titles from text, Markdown headings, and sanitized HTML headings.
-- Fall back to readable filename-based titles when a clear title is not found.
-- Validate imports and report missing, empty, unsupported, unreadable, or duplicate files.
-- Preview imported chapters, skipped files, and import warnings.
-- Edit imported chapter titles and content for export within the current app session.
-- Edit book title, author, language, description, and identifier.
-- Validate required metadata before export.
-- Build a safe EPUB output path from the selected folder and book title.
-- Generate a basic EPUB 3 package with metadata, navigation, and chapter XHTML files.
-- Record import audit events for traceability.
-- Maintain automated coverage for import, validation, sanitization, ordering, metadata, output-path handling, and EPUB export.
+## Make a book
 
-## Supported Input Formats
+1. Choose **Add novel**, then **Import folder**. Put one chapter per file in the top level of the folder. Files sort naturally, so `2 - Harbor.md` comes before `10 - Crossing.html`.
+2. Open the book and check the order and titles. Select chapters individually or enter a range such as `1-10,13,18-` and click **Set range**.
+3. Choose **Export EPUB**, review the metadata and formatting, then choose **Create EPUB** and a destination folder. Existing files are never overwritten.
 
-- `.txt`
-- `.md`
-- `.markdown`
-- `.html`
-- `.htm`
+Reimport the same folder to add new filenames. WebNovelPack keeps cached chapters and edits, so changing an existing file on disk won't update its saved copy.
 
-TXT files are converted into simple HTML paragraphs. Markdown files are converted with Markdig. HTML files are parsed with HtmlAgilityPack and sanitized before packaging.
+## Import formats and limits
 
-## Basic Workflow
+- **Local files** support plain text (`.txt`), Markdown (`.md`, `.markdown`) and HTML (`.html`, `.htm`) up to 8 MiB per chapter. Keep images inside the import folder and use relative paths.
+- **Web imports** work with static contents pages, articles and RSS or Atom feeds that link to readable posts on the same host. Only use sources that allow automated downloads. Paste a public HTTPS URL, confirm permission and choose **Find chapters**. Review the list and download the chapters before exporting.
+- **Saved indexes** supply links only. Use **Import saved index** for listings and **Import folder** for chapter text. Royal Road and Scribble Hub require local chapter files.
 
-1. Choose **Import Chapter Folder** and select a folder containing chapter files.
-2. Review the imported chapter order, skipped files, and warnings.
-3. Optionally select a chapter in the preview to edit its title and content, then click **Save Chapter Changes** before selecting another chapter or exporting.
-4. Enter and save book metadata.
-5. Choose **Export EPUB** and select an output folder.
+The web importer checks robots.txt and expects UTF-8 over HTTPS on port 443 with public IPv4 access. It cannot sign in or run JavaScript. Feeds can omit older posts, and some sites load additional chapters interactively. Check the discovery report if the count looks low.
 
-The chapter editor displays the imported content as HTML. You can edit that HTML or replace it with plain text, which is converted into paragraphs when saved. Markdown syntax entered in the editor is treated as plain text, not converted from Markdown. Chapter edits apply only to the current app session and do not modify source files.
+## Build and test
 
-## Technology Stack
-
-- C# and .NET 10
-- Avalonia UI for the desktop app
-- HtmlAgilityPack for HTML parsing and sanitization
-- Markdig for Markdown conversion
-- xUnit for automated tests
-
-## Setup Requirements
-
-- .NET 10 SDK
-- Windows, macOS, or Linux supported by Avalonia and the installed .NET SDK
-
-Restore dependencies before the first build:
+Install the .NET 10 SDK and run these commands from the repository root.
 
 ```powershell
-dotnet restore WebNovelPack.slnx
+dotnet restore
+dotnet build -c Release
+dotnet test -c Release --no-build
+dotnet run --project WebNovelPack.App -c Release
 ```
 
-## Build
+To create a self-contained Windows build, run `dotnet publish WebNovelPack.App -c Release -r win-x64 --self-contained true -o ..\WebNovelPack-win-x64`.
 
-```powershell
-dotnet build WebNovelPack.slnx
-```
+The app uses C#, Avalonia, SQLite, Html Agility Pack, Markdig and SkiaSharp. The xUnit tests use synthetic chapters and simulated web responses. Every export runs internal EPUB checks. For optional EPUBCheck validation, set `JAVA_HOME` to your JDK directory and `EPUBCHECK_JAR` to the full path of a trusted EPUBCheck JAR.
 
-For the release validation flow used by this project:
+## License
 
-```powershell
-dotnet build WebNovelPack.slnx --no-restore
-```
-
-## Run
-
-```powershell
-dotnet run --project WebNovelPack.App
-```
-
-## Test
-
-```powershell
-dotnet test WebNovelPack.slnx
-```
-
-## Project Structure
-
-- `WebNovelPack.App/` - Avalonia desktop app and export workflow UI.
-- `WebNovelPack.Core/` - Import, metadata, sanitization, output-path, and EPUB generation logic.
-- `WebNovelPack.Tests/` - xUnit tests for the core behavior.
-- `WebNovelPack.slnx` - Solution file.
-
-## Security and Reliability Decisions
-
-- HTML sanitization removes script-like elements, embedded content, unsafe event attributes, inline styles, `srcdoc`, and unsafe links before imported HTML is packaged.
-- Safe output-path handling rejects empty folders, missing folders, absolute filenames, path traversal, unsafe filename characters, and accidental overwrite attempts.
-- Metadata validation requires title and author, trims user input, defaults blank language to `en`, and keeps invalid metadata from replacing the current saved metadata.
-- Import and export operations return typed result objects with explicit statuses, counts, messages, and output paths.
-- Import audit logging records start, validation, skip, title detection, HTML sanitization, successful import, and completion events.
-
-## Known Limitations
-
-- The app imports folders, not individual ad hoc file selections.
-- Chapters can be edited but cannot be reordered in the UI.
-- EPUB output is intentionally basic and does not include cover images, custom CSS, series metadata, or advanced EPUB validation.
-- Existing output files are not overwritten automatically.
-- Project persistence is not implemented; metadata and imported chapters are kept only for the current app session.
-- Markdown raw HTML keeps Markdig's current conversion behavior and is not sanitized in the same way as imported HTML files.
+WebNovelPack is available under the [MIT License](LICENSE). Third-party dependencies retain their own licenses.

@@ -1,5 +1,8 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
+using System.Xml.Linq;
+using SkiaSharp;
 using WebNovelPack.Core.Models;
 
 namespace WebNovelPack.Core.Exporting;
@@ -8,186 +11,225 @@ public sealed class EpubExportService
 {
     public EpubExportResult Export(BookProject project, string? outputFolder, string? outputFileName)
     {
-        var metadataValidation = project.Metadata.Validate();
+        var validation = project.Metadata.Validate();
+        if (validation.Metadata is not { } metadata)
+            return EpubExportResult.Failure(EpubExportStatus.InvalidMetadata, validation.Message);
 
-        if (!metadataValidation.IsValid || metadataValidation.Metadata is null)
-        {
-            return EpubExportResult.Failure(
-                EpubExportStatus.InvalidMetadata,
-                string.IsNullOrWhiteSpace(metadataValidation.Message)
-                    ? "Book metadata is invalid."
-                    : metadataValidation.Message);
-        }
-
-        var chapters = project.Chapters
-            .OrderBy(chapter => chapter.Order)
-            .ThenBy(chapter => chapter.Title, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(chapter => chapter.Id, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
+        var chapters = project.Chapters.OrderBy(c => c.Order).ToList();
         if (chapters.Count == 0)
-        {
-            return EpubExportResult.Failure(
-                EpubExportStatus.NoChapters,
-                "Export failed because there are no imported chapters.");
-        }
+            return EpubExportResult.Failure(EpubExportStatus.NoChapters, "There are no imported chapters.");
 
-        var pathBuilder = new EpubOutputPathBuilder();
-        var pathResult = pathBuilder.Build(outputFolder, outputFileName ?? metadataValidation.Metadata.Title);
+        var path = new EpubOutputPathBuilder().Build(outputFolder, outputFileName ?? metadata.Title);
+        if (!path.IsValid)
+            return EpubExportResult.Failure(EpubExportStatus.InvalidOutputPath, path.Message!);
 
-        if (!pathResult.IsValid)
-        {
-            return EpubExportResult.Failure(
-                EpubExportStatus.InvalidOutputPath,
-                pathResult.Message ?? "Output path validation failed.");
-        }
-
+        string destination = path.OutputPath!;
+        string temp = Path.Combine(Path.GetDirectoryName(destination)!, $".{Guid.NewGuid():N}.epub");
         try
         {
-            var outputPath = pathResult.OutputPath!;
-            var exportDirectory = Path.GetDirectoryName(outputPath)!;
-            Directory.CreateDirectory(exportDirectory);
+            if (chapters.Select(c => c.Id).Distinct().Count() != chapters.Count)
+                throw new InvalidDataException("Selection contains duplicate chapter identifiers.");
 
-            using var archive = ZipFile.Open(outputPath, ZipArchiveMode.Create);
+            using (var zip = ZipFile.Open(temp, ZipArchiveMode.Create))
+                new Package(zip, project, metadata).Write(chapters);
 
-            var mimetypeEntry = archive.CreateEntry("mimetype", CompressionLevel.NoCompression);
-            using (var writer = new StreamWriter(mimetypeEntry.Open(), new UTF8Encoding(false)))
-            {
-                writer.Write("application/epub+zip");
-            }
-
-            var containerEntry = archive.CreateEntry("META-INF/container.xml");
-            using (var writer = new StreamWriter(containerEntry.Open(), new UTF8Encoding(false)))
-            {
-                writer.Write(GetContainerXml());
-            }
-
-            var chapterEntries = new List<(string FileName, string Content)>();
-
-            for (int index = 0; index < chapters.Count; index++)
-            {
-                var chapter = chapters[index];
-                var chapterFileName = $"chapter-{index + 1}.xhtml";
-                var chapterContent = BuildChapterXhtml(chapter);
-                chapterEntries.Add((chapterFileName, chapterContent));
-            }
-
-            var navigationContent = BuildNavigationXhtml(chapters.Select(chapter => chapter.Title).ToList());
-            var packageContent = BuildPackageDocument(metadataValidation.Metadata, chapters, chapterEntries);
-
-            var navigationEntry = archive.CreateEntry("EPUB/nav.xhtml");
-            using (var writer = new StreamWriter(navigationEntry.Open(), new UTF8Encoding(false)))
-            {
-                writer.Write(navigationContent);
-            }
-
-            var packageEntry = archive.CreateEntry("EPUB/content.opf");
-            using (var writer = new StreamWriter(packageEntry.Open(), new UTF8Encoding(false)))
-            {
-                writer.Write(packageContent);
-            }
-
-            foreach (var (fileName, content) in chapterEntries)
-            {
-                var entry = archive.CreateEntry($"EPUB/{fileName}");
-                using (var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false)))
-                {
-                    writer.Write(content);
-                }
-            }
-
-            return EpubExportResult.Success(outputPath, chapters.Count);
+            EpubValidator.Validate(temp, chapters.Count, Math.Min(200_000_000, project.MaxBytes));
+            File.Move(temp, destination);
+            return EpubExportResult.Success(destination, chapters.Count);
         }
         catch (Exception ex)
         {
-            return EpubExportResult.Failure(
-                EpubExportStatus.ExportFailed,
-                $"Export failed: {ex.Message}");
+            try { File.Delete(temp); }
+            catch (Exception cleanupError) when (cleanupError is IOException or UnauthorizedAccessException)
+            {
+                // Preserve the original export failure if the temporary file is still locked.
+                System.Diagnostics.Trace.WriteLine(cleanupError);
+            }
+            return EpubExportResult.Failure(EpubExportStatus.ExportFailed, $"Export failed: {ex.Message}");
         }
     }
 
-    private static string BuildPackageDocument(BookMetadata metadata, IReadOnlyList<Chapter> chapters, IReadOnlyList<(string FileName, string Content)> chapterEntries)
+    private sealed class Package(ZipArchive zip, BookProject project, BookMetadata metadata)
     {
-        var builder = new StringBuilder();
-        builder.AppendLine("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
-        builder.AppendLine("<package version=\"3.0\" xmlns=\"http://www.idpf.org/2007/opf\" unique-identifier=\"bookid\">\n");
-        builder.AppendLine("  <metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">");
-        builder.AppendLine($"    <dc:identifier id=\"bookid\">{EscapeXml(metadata.Identifier ?? metadata.Title)}</dc:identifier>");
-        builder.AppendLine($"    <dc:title>{EscapeXml(metadata.Title)}</dc:title>");
-        builder.AppendLine($"    <dc:creator>{EscapeXml(metadata.Author)}</dc:creator>");
-        builder.AppendLine($"    <dc:language>{EscapeXml(metadata.Language)}</dc:language>");
-        builder.AppendLine($"    <dc:description>{EscapeXml(metadata.Description)}</dc:description>");
-        builder.AppendLine("  </metadata>");
-        builder.AppendLine("  <manifest>");
-        builder.AppendLine("    <item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>");
+        private static readonly XNamespace Html = "http://www.w3.org/1999/xhtml";
+        private static readonly XNamespace Epub = "http://www.idpf.org/2007/ops";
+        private static readonly XNamespace Opf = "http://www.idpf.org/2007/opf";
+        private static readonly XNamespace Dc = "http://purl.org/dc/elements/1.1/";
+        private readonly XElement manifest = new(Opf + "manifest");
+        private readonly XElement spine = new(Opf + "spine");
+        private readonly Dictionary<string, string> images = [];
 
-        for (int index = 0; index < chapterEntries.Count; index++)
+        public void Write(List<Chapter> chapters)
         {
-            var (fileName, _) = chapterEntries[index];
-            builder.AppendLine($"    <item id=\"chapter-{index + 1}\" href=\"{fileName}\" media-type=\"application/xhtml+xml\"/>");
+            WriteText("mimetype", "application/epub+zip", CompressionLevel.NoCompression);
+            WriteText("META-INF/container.xml", """
+                <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                  <rootfiles><rootfile full-path="EPUB/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+                </container>
+                """);
+            Register("style.css", "text/css");
+            WriteText("EPUB/style.css", project.Style.Css());
+            WriteFrontMatter();
+            WriteNavigation(chapters);
+
+            var links = new Dictionary<string, string>();
+            for (int i = 0; i < chapters.Count; i++)
+                if (chapters[i].SourcePath.Length > 0)
+                    links.TryAdd(chapters[i].SourcePath, $"chapter-{i + 1}.xhtml");
+
+            for (int i = 0; i < chapters.Count; i++)
+            {
+                var chapter = chapters[i];
+                var body = ChapterFormatter.Format(chapter, project.Style);
+                if (string.IsNullOrWhiteSpace(body.Value) && !body.Descendants("img").Any())
+                    throw new InvalidDataException($"No readable content in {ChapterFormatter.DisplayTitle(chapter)}. Check your cleaning preferences.");
+
+                foreach (var image in body.Descendants("img"))
+                {
+                    string src = (string)image.Attribute("src")!;
+                    if (!images.TryGetValue(src, out string? file))
+                    {
+                        if (!project.Images.TryGetValue(src, out var bytes))
+                            throw new InvalidDataException($"Missing image in {ChapterFormatter.DisplayTitle(chapter)}. Cache the image or turn off illustrations.");
+                        images[src] = file = WriteImage($"image-{images.Count + 1}", bytes);
+                    }
+                    image.SetAttributeValue("src", file);
+                }
+                foreach (var anchor in body.Descendants("a"))
+                    if (anchor.Attribute("href") is { } href && links.TryGetValue(href.Value, out var target))
+                        href.Value = target;
+
+                WritePage($"chapter-{i + 1}", ChapterFormatter.DisplayTitle(chapter), new XElement("body",
+                    new XElement("h1", ChapterFormatter.DisplayTitle(chapter)),
+                    chapter.Published.Length > 0 ? new XElement("p", new XAttribute("class", "note"), chapter.Published) : null,
+                    body.Nodes()));
+            }
+            WriteMetadata(chapters);
         }
 
-        builder.AppendLine("  </manifest>");
-        builder.AppendLine("  <spine>");
-        for (int index = 0; index < chapterEntries.Count; index++)
+        private void WriteFrontMatter()
         {
-            builder.AppendLine($"    <itemref idref=\"chapter-{index + 1}\"/>");
+            if (project.Cover is { } cover)
+            {
+                string file = WriteImage("art", cover, "cover-image");
+                WritePage("cover", metadata.Title, new XElement("body", new XAttribute("class", "cover"),
+                    new XElement("img", new XAttribute("src", file), new XAttribute("alt", metadata.Title))));
+            }
+            var title = new XElement("body", new XElement("h1", metadata.Title),
+                new XElement("p", new XAttribute("class", "center"), metadata.Author));
+            if (metadata.Series.Length > 0)
+                title.Add(new XElement("p", new XAttribute("class", "center"), metadata.Series));
+            if (metadata.VolumeNumber > 0)
+                title.Add(new XElement("p", new XAttribute("class", "center"), $"Volume {metadata.VolumeNumber}"));
+            foreach (var paragraph in metadata.Description.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                title.Add(new XElement("p", paragraph.Trim()));
+            if (metadata.SourceUrl.Length > 0)
+                title.Add(new XElement("p", metadata.SourceUrl));
+            WritePage("title", metadata.Title, title);
         }
-        builder.AppendLine("  </spine>");
-        builder.AppendLine("</package>");
-        return builder.ToString();
-    }
 
-    private static string BuildNavigationXhtml(IReadOnlyList<string> chapterTitles)
-    {
-        var builder = new StringBuilder();
-        builder.AppendLine("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
-        builder.AppendLine("<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"en\">");
-        builder.AppendLine("  <head><title>Table of Contents</title></head>");
-        builder.AppendLine("  <body>");
-        builder.AppendLine("    <h1>Contents</h1>");
-        builder.AppendLine("    <nav epub:type=\"toc\">");
-        builder.AppendLine("      <ol>");
-
-        for (int index = 0; index < chapterTitles.Count; index++)
+        private void WriteNavigation(List<Chapter> chapters)
         {
-            string title = chapterTitles[index];
-            builder.AppendLine($"        <li><a href=\"chapter-{index + 1}.xhtml\">{EscapeXml(title)}</a></li>");
+            var toc = new XElement("ol");
+            var list = toc;
+            string volume = "";
+            for (int i = 0; i < chapters.Count; i++)
+            {
+                var chapter = chapters[i];
+                if (chapter.Volume != volume)
+                {
+                    volume = chapter.Volume;
+                    list = toc;
+                    if (volume.Length > 0)
+                    {
+                        list = new XElement("ol");
+                        toc.Add(new XElement("li", new XElement("span", volume), list));
+                    }
+                }
+                list.Add(new XElement("li", new XElement("a", new XAttribute("href", $"chapter-{i + 1}.xhtml"), ChapterFormatter.DisplayTitle(chapter))));
+            }
+            WritePage("nav", "Contents", new XElement("body", new XElement("nav", new XAttribute(Epub + "type", "toc"),
+                new XElement("h1", "Contents"), toc)));
         }
 
-        builder.AppendLine("      </ol>");
-        builder.AppendLine("    </nav>");
-        builder.AppendLine("  </body>");
-        builder.AppendLine("</html>");
-        return builder.ToString();
-    }
+        private void WriteMetadata(List<Chapter> chapters)
+        {
+            string key = string.Join('\n', chapters.Select(c => c.Id));
+            string digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+            var info = new XElement(Opf + "metadata", new XAttribute(XNamespace.Xmlns + "dc", Dc),
+                new XElement(Dc + "identifier", new XAttribute("id", "bookid"), metadata.Identifier ?? $"wnp-{digest}"),
+                new XElement(Dc + "title", metadata.Title),
+                new XElement(Dc + "creator", metadata.Author),
+                new XElement(Dc + "language", metadata.Language),
+                new XElement(Opf + "meta", new XAttribute("property", "dcterms:modified"),
+                    DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture)));
+            if (metadata.Description.Length > 0)
+                info.Add(new XElement(Dc + "description", metadata.Description));
+            if (metadata.SourceUrl.Length > 0)
+                info.Add(new XElement(Dc + "source", metadata.SourceUrl));
+            if (metadata.Series.Length > 0)
+            {
+                info.Add(new XElement(Opf + "meta", new XAttribute("id", "series"),
+                    new XAttribute("property", "belongs-to-collection"), metadata.Series));
+                info.Add(new XElement(Opf + "meta", new XAttribute("refines", "#series"),
+                    new XAttribute("property", "collection-type"), "series"));
+                if (metadata.VolumeNumber > 0)
+                    info.Add(new XElement(Opf + "meta", new XAttribute("refines", "#series"),
+                        new XAttribute("property", "group-position"), metadata.VolumeNumber));
+            }
+            var package = new XElement(Opf + "package", new XAttribute("version", "3.0"),
+                new XAttribute("unique-identifier", "bookid"), info, manifest, spine);
+            WriteText("EPUB/content.opf", package.ToString());
+        }
 
-    private static string BuildChapterXhtml(Chapter chapter)
-    {
-        var builder = new StringBuilder();
-        builder.AppendLine("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
-        builder.AppendLine("<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"en\">");
-        builder.AppendLine("  <head><title>" + EscapeXml(chapter.Title) + "</title></head>");
-        builder.AppendLine("  <body>");
-        builder.AppendLine("    <h1>" + EscapeXml(chapter.Title) + "</h1>");
-        builder.AppendLine("    " + chapter.HtmlBody);
-        builder.AppendLine("  </body>");
-        builder.AppendLine("</html>");
-        return builder.ToString();
-    }
+        private string WriteImage(string id, byte[] bytes, string? properties = null)
+        {
+            using var stream = new MemoryStream(bytes);
+            using var codec = SKCodec.Create(stream);
+            if (codec == null || (long)codec.Info.Width * codec.Info.Height > 32_000_000)
+                throw new InvalidDataException($"Invalid or oversized image ({id}).");
+            using var bitmap = new SKBitmap(codec.Info.WithColorType(SKColorType.Rgba8888));
+            if (codec.GetPixels(bitmap.Info, bitmap.GetPixels()) != SKCodecResult.Success)
+                throw new InvalidDataException($"Cannot decode image ({id}).");
 
-    private static string EscapeXml(string value)
-    {
-        return System.Security.SecurityElement.Escape(value);
-    }
+            int edge = Math.Max(bitmap.Width, bitmap.Height);
+            double scale = Math.Min(1, 2400d / edge);
+            using var resized = scale < 1 ? bitmap.Resize(new SKSizeI(Math.Max(1, (int)(bitmap.Width * scale)),
+                Math.Max(1, (int)(bitmap.Height * scale))), new SKSamplingOptions(SKFilterMode.Linear)) : null;
+            bool jpeg = bitmap.AlphaType == SKAlphaType.Opaque || codec.EncodedFormat == SKEncodedImageFormat.Jpeg;
+            string file = id + (jpeg ? ".jpg" : ".png");
+            Register(file, jpeg ? "image/jpeg" : "image/png", properties);
+            using var output = zip.CreateEntry($"EPUB/{file}", CompressionLevel.NoCompression).Open();
+            using var encoded = (resized ?? bitmap).Encode(jpeg ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png, 88);
+            encoded.SaveTo(output);
+            return file;
+        }
 
-    private static string GetContainerXml()
-    {
-        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
-               "<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">\n" +
-               "  <rootfiles>\n" +
-               "    <rootfile full-path=\"EPUB/content.opf\" media-type=\"application/oebps-package+xml\"/>\n" +
-               "  </rootfiles>\n" +
-               "</container>\n";
+        private void WritePage(string id, string title, XElement body)
+        {
+            Register($"{id}.xhtml", "application/xhtml+xml", id == "nav" ? "nav" : null);
+            spine.Add(new XElement(Opf + "itemref", new XAttribute("idref", id)));
+            foreach (var node in body.DescendantsAndSelf())
+                node.Name = Html + node.Name.LocalName;
+            var root = new XElement(Html + "html", new XAttribute(XNamespace.Xmlns + "epub", Epub),
+                new XAttribute("lang", metadata.Language), new XAttribute(XNamespace.Xml + "lang", metadata.Language),
+                new XElement(Html + "head", new XElement(Html + "title", title),
+                    new XElement(Html + "link", new XAttribute("rel", "stylesheet"), new XAttribute("href", "style.css"))),
+                body);
+            WriteText($"EPUB/{id}.xhtml", root.ToString(SaveOptions.DisableFormatting));
+        }
+
+        private void Register(string file, string type, string? properties = null)
+        {
+            manifest.Add(new XElement(Opf + "item", new XAttribute("id", Path.GetFileNameWithoutExtension(file)),
+                new XAttribute("href", file), new XAttribute("media-type", type),
+                properties == null ? null : new XAttribute("properties", properties)));
+        }
+
+        private void WriteText(string path, string content, CompressionLevel level = CompressionLevel.Fastest)
+        {
+            using var writer = new StreamWriter(zip.CreateEntry(path, level).Open(), new UTF8Encoding(false));
+            writer.Write(content);
+        }
     }
 }
